@@ -39,6 +39,7 @@ from typing import Any, Callable
 from garminconnect import (
     Garmin,
     GarminConnectAuthenticationError,
+    GarminConnectConnectionError,
     GarminConnectNotFoundError,
     GarminConnectTooManyRequestsError,
 )
@@ -75,6 +76,44 @@ HEALTH_METRICS: dict[str, Callable[[Garmin, str], Any]] = {
     "all_day_events": lambda g, d: g.get_all_day_events(d),
 }
 
+MAX_RANGE_DAYS = 92               # Garmin refuses some ranges longer than this ("Exceeded max date difference")
+
+
+def sleep_stats_by_quarter(g: Garmin, start: str, end: str) -> list[dict]:
+    """Sleep statistics of a year, asked one quarter at a time: Garmin answers 400 "Exceeded max
+    date difference (92 days)" for a whole year. Each item is Garmin's answer for that quarter."""
+    first, last = date.fromisoformat(start), date.fromisoformat(end)
+    quarters = []
+    for month in (1, 4, 7, 10):
+        q_start = date(first.year, month, 1)
+        q_end = (date(first.year + 1, 1, 1) if month == 10 else date(first.year, month + 3, 1)) - timedelta(days=1)
+        s, e = max(q_start, first), min(q_end, last)
+        if s > e:
+            continue
+        assert (e - s).days <= MAX_RANGE_DAYS
+        answer = g.get_sleep_stats_overall(s.isoformat(), e.isoformat())
+        quarters.append({"startDate": s.isoformat(), "endDate": e.isoformat(),
+                         **(answer if isinstance(answer, dict) else {"data": answer})})
+    return quarters
+
+
+def ecg_list(g: Garmin) -> Any:
+    """ECG recordings. Garmin's health service (ghs.garmin.com) answers 400 "mfa_required" when the
+    account has no ECG data it can share with this sign-in (no ECG-capable watch, or a sign-in made
+    without MFA): saved as "not available" instead of a warning at every run."""
+    try:
+        return g.get_ecg_list()
+    except GarminConnectConnectionError as e:
+        response = getattr(e, "response", None)
+        if getattr(response, "status_code", None) != 400:
+            raise
+        body = (getattr(response, "text", "") or "")[:200]
+        return {"available": False,
+                "reason": "Garmin's ECG service refused the request (no ECG-capable watch on the "
+                          "account, or the sign-in was not made with MFA)",
+                "garmin_answer": body}
+
+
 # Data over a period, saved per year: health/history/<name>/<year>.json. A past year is saved once.
 HISTORY_RANGES: dict[str, Callable[[Garmin, str, str], Any]] = {
     "body_composition": lambda g, s, e: g.get_body_composition(s, e),
@@ -85,7 +124,7 @@ HISTORY_RANGES: dict[str, Callable[[Garmin, str, str], Any]] = {
     "race_predictions": lambda g, s, e: g.get_race_predictions(s, e, "daily"),
     "running_tolerance": lambda g, s, e: g.get_running_tolerance(s, e),
     "lactate_threshold": lambda g, s, e: g.get_lactate_threshold(latest=False, start_date=s, end_date=e),
-    "sleep_stats": lambda g, s, e: g.get_sleep_stats_overall(s, e),
+    "sleep_stats": sleep_stats_by_quarter,
 }
 
 # Account data: file name -> request. Small, written again at each run.
@@ -110,7 +149,7 @@ ACCOUNT_DATA: dict[str, Callable[[Garmin], Any]] = {
     "training_plans": lambda g: g.get_active_training_plans(),
     "earned_badges": lambda g: g.get_earned_badges(),
     "completed_challenges": lambda g: g.get_completed_virtual_challenges(),
-    "ecg": lambda g: g.get_ecg_list(),
+    "ecg": ecg_list,
     "golf": lambda g: g.get_golf_summary(),
 }
 

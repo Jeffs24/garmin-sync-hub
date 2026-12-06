@@ -6,7 +6,11 @@ import zipfile
 from datetime import date
 
 import pytest
-from garminconnect import GarminConnectNotFoundError, GarminConnectTooManyRequestsError
+from garminconnect import (
+    GarminConnectConnectionError,
+    GarminConnectNotFoundError,
+    GarminConnectTooManyRequestsError,
+)
 
 from garmin_sync_hub.backup import engine
 from garmin_sync_hub.backup.engine import Backup, RateLimited, slug
@@ -158,6 +162,37 @@ def test_second_run_only_adds_what_is_new(tmp_path):
     assert days == {"2026-11-20", "2026-11-21"}
     assert names(g2, "download_workout") == []  # workouts already saved
     assert {c[1][0] for c in names(g2, "get_calendar_year")} == {2026}  # this year again only
+
+
+def test_sleep_stats_are_asked_by_quarter(tmp_path):
+    """Garmin answers 400 "Exceeded max date difference (92 days)" for a whole year."""
+    g = FakeGarmin()
+    _, p = run(tmp_path, g, health_since=date(2025, 2, 10))
+    asked = [c[1] for c in names(g, "get_sleep_stats_overall")]
+    assert asked == [
+        ("2025-02-10", "2025-03-31"), ("2025-04-01", "2025-06-30"), ("2025-07-01", "2025-09-30"),
+        ("2025-10-01", "2025-12-31"),
+        ("2026-01-01", "2026-03-31"), ("2026-04-01", "2026-06-30"), ("2026-07-01", "2026-09-30"),
+        ("2026-10-01", "2026-11-22")]
+    assert all((date.fromisoformat(e) - date.fromisoformat(s)).days <= engine.MAX_RANGE_DAYS for s, e in asked)
+    saved = json.loads((tmp_path / "history/sleep_stats/2025.json").read_text())
+    assert [q["startDate"] for q in saved] == ["2025-02-10", "2025-04-01", "2025-07-01", "2025-10-01"]
+    assert not [w for w in p.warnings if "sleep_stats" in w]
+
+
+class Refused400(GarminConnectConnectionError):
+    def __init__(self):
+        super().__init__("API Error 400")
+        self.response = type("R", (), {"status_code": 400, "text": '{"errorType":"mfa_required"}'})()
+
+
+def test_ecg_refused_is_saved_as_not_available(tmp_path):
+    g = FakeGarmin()
+    g.get_ecg_list = lambda: (_ for _ in ()).throw(Refused400())
+    _, p = run(tmp_path, g, health=False)
+    ecg = json.loads((tmp_path / "account/ecg.json").read_text())
+    assert ecg["available"] is False and "mfa_required" in ecg["garmin_answer"]
+    assert not [w for w in p.warnings if "ecg" in w]
 
 
 def test_health_can_be_turned_off(tmp_path):

@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "garmin-sync-hub"
-version = "1.6.0"
+version = "1.6.1"
 description = "Garmin Connect automations: Liftosaur workouts, Zwift maps, dogs and a full backup"
 readme = "README.md"
 license = "MIT"
