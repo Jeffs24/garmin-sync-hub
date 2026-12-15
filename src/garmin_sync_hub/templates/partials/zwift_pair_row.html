@@ -23,6 +23,9 @@
     {% if r.status in ('detected', 'simulated', 'failed') %}
     <button type="button" class="chip" hx-post="{{ row_url }}/ignore" {{ hx|safe }} title="Leave this pair as it is">Ignore</button>
     {% endif %}
+    {% if not busy and needs_zwift_name(r) %}
+    <button type="button" class="chip" hx-post="{{ row_url }}/zwift-name" {{ hx|safe }} title="Rename the activity on Garmin “{{ zwift_name(r) }}”">Use Zwift name</button>
+    {% endif %}
 {% endset %}
 {% set actions = ui.history_actions(
     garmin="https://connect.garmin.com/modern/activity/" ~ garmin_id,
@@ -32,7 +35,7 @@
     extra=extra) %}
 {% set meta %}{% if r.start_utc %}<time data-local data-time datetime="{{ r.start_utc }}">{{ r.start_utc[:16].replace('T', ' ') }} UTC</time> &middot; {% endif %}Zwift: {{ r.source_name or "file" }}{% if r.source_id %} (#{{ r.source_id }}){% endif %} &middot; watch #{{ r.target_id }}{% endset %}
 {% set attrs = ('hx-get="' ~ row_url ~ '/row" hx-trigger="every 3s" hx-swap="outerHTML"') if busy else "" %}
-{% call ui.history_card("pair-" ~ r.target_id, "zwift", r.target_name, [(state, status_labels.get(r.status, r.status))], meta, actions, attrs) %}
+{% call ui.history_card("pair-" ~ r.target_id, "zwift", r.garmin_name or r.target_name, [(state, status_labels.get(r.status, r.status))], meta, actions, attrs) %}
     {% if busy %}<div class="hist-note"><span class="spinner" style="width: 10px; height: 10px; display: inline-block;"></span> Working on it…</div>{% endif %}
     {% if r.message %}<div class="hist-note">{{ r.message }}</div>{% endif %}
     {% if r.status == 'failed' %}

@@ -146,18 +146,22 @@ def test_settings_has_one_tab_per_source(client, monkeypatch):
     for prefix in ("set-lift-autosync", "set-zw-autosync", "set-dogs-autosync", "set-bk-autosync"):
         assert f'id="{prefix}-toggle"' in r.text
     assert 'action="/zwift/upload"' in r.text and 'href="/settings/liftosaur/mappings"' in r.text
-    assert 'name="use_zwift_name"' in r.text and 'action="/zwift/rename-merged"' in r.text
+    assert 'name="use_zwift_name"' in r.text
 
 
-def test_rename_merged_shows_its_result_in_settings(client, monkeypatch):
+def test_use_zwift_name_button_on_an_old_merged_card(client, monkeypatch):
     c, m = client
-    monkeypatch.setattr(server, "load_config", lambda: {"liftosaur_api_key": "", "user_profile": {}, "timing": {}})
-    monkeypatch.setattr(m.service, "rename_merged", lambda: ["1 merged activity renamed.", "“Virtual Running” → “Zwift Run: X”"])
-    r = c.post("/zwift/rename-merged", follow_redirects=False)
-    assert r.status_code == 303 and r.headers["location"] == "/settings#zwift"
-    page = c.get("/settings").text
-    assert "1 merged activity renamed." in page and "Zwift Run: X" in page
-    assert "1 merged activity renamed." not in c.get("/settings").text  # shown once
+    m.store.add_pair(10, 20, "Virtual Running", "Zwift Run: Seafoam Scamper in Watopia",
+                     "2026-12-15T20:59:15+00:00", 1.0, status="merged")
+    m.store.set_status(10, "merged", "Merged (100% of points with a position).", new_id=30)
+    card = c.get("/zwift/pairs/10/row").text
+    assert 'hx-post="/zwift/pairs/10/zwift-name"' in card and "Use Zwift name" in card
+    renamed = []
+    monkeypatch.setattr(m.garmin, "restore", lambda aid, **kw: renamed.append((aid, kw["name"])) or [])
+    card = c.post("/zwift/pairs/10/zwift-name", headers={"HX-Request": "true"}).text
+    assert renamed == [(30, "Zwift Run: Seafoam Scamper in Watopia")]
+    assert "Use Zwift name" not in card and "Zwift Run: Seafoam Scamper in Watopia</span>" in card
+
 
 
 def test_settings_never_calls_the_liftosaur_api(client, monkeypatch):

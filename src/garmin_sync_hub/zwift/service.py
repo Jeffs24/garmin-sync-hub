@@ -414,6 +414,7 @@ class Service:
                 msg += " Delete by hand on Garmin: activity " + ", ".join(leftovers) + "."
             self.store.set_status(target_id, "merged", msg, new_id=new_id,
                                   position_ratio=prep.ratio)
+            self.store.set_garmin_name(target_id, name or meta.get("name"))
             log.info("Merged %s + %s -> %s", target_id, prep.source_id, new_id)
             return new_id
 
@@ -503,6 +504,7 @@ class Service:
                     log.warning("Could not bring back the Zwift copy of %s: %s", target_id, e)
                     notes.append(f"The Zwift copy was not re-imported ({e}).")
 
+            self.store.set_garmin_name(target_id, None)  # the merged activity is gone
             self.store.set_status(target_id, "restored",
                                   " ".join([f"Original restored as activity {restored}; merged activity removed."] + notes))
             # Keep the restored activity out of automatic merges; it can still be merged from the list.
@@ -522,43 +524,24 @@ class Service:
                     done += 1
         return done
 
-    def rename_merged(self) -> list[str]:
-        """Give merged activities the Zwift name they missed (merges before 1.6.2).
+    def needs_zwift_name(self, row: dict) -> bool:
+        """A merged activity that does not carry its Zwift name yet (merged before 1.6.2)."""
+        name = zwift_name(row)
+        # Before 1.6.2 the merged activity got the watch activity's name.
+        current = row.get("garmin_name") or row.get("target_name")
+        return bool(row["status"] == "merged" and row.get("new_id") and name and current != name)
 
-        Only an activity still named like the watch activity was (e.g. "Virtual
-        Running") is renamed: a name changed by hand on Garmin is left alone.
-        Returns one line per activity renamed or skipped, for the UI.
-        """
-        rows = [r for r in self.store.all() if r["status"] == "merged" and r["new_id"] and zwift_name(r)]
-        if not rows:
-            return ["No merged activity with a known Zwift name."]
-        starts = [datetime.fromisoformat(r["start_utc"]) for r in rows]
-        current = {a.get("activityId"): a.get("activityName")
-                   for a in self.garmin.activities_between(min(starts).date() - timedelta(days=1),
-                                                           max(starts).date() + timedelta(days=1))}
-        results, renamed = [], 0
-        for r in rows:
-            new_id, name = int(r["new_id"]), zwift_name(r)
-            now = current.get(new_id)
-            if now is None:
-                results.append(f"Activity {new_id} ({name}): not found on Garmin")
-                continue
-            if now == name:
-                continue
-            meta_path = self.cfg.backup_dir / str(r["target_id"]) / "metadata.json"
-            watch_name = json.loads(meta_path.read_text()).get("name") if meta_path.exists() else r["target_name"]
-            if now not in (watch_name, r["target_name"]):
-                results.append(f"“{now}” kept: renamed on Garmin (Zwift name “{name}”)")
-                continue
-            if self.garmin.restore(new_id, name=name, description=None, type_dto=None, gear=[]):
-                results.append(f"“{now}” → “{name}”: Garmin refused the new name")
-                continue
-            renamed += 1
-            results.append(f"“{now}” → “{name}” ({r['start_utc'][:10]})")
-            log.info("Renamed merged activity %s to the Zwift name %r", new_id, name)
-        results.insert(0, f"{renamed} merged activit{'y' if renamed == 1 else 'ies'} renamed."
-                       if renamed or results else "Every merged activity already has its Zwift name.")
-        return results
+    def use_zwift_name(self, target_id: int) -> None:
+        """Rename a merged activity on Garmin with its Zwift name (button on the pair's card)."""
+        row = self.store.get(target_id)
+        if not row or not self.needs_zwift_name(row):
+            return
+        name = zwift_name(row)
+        if self.garmin.restore(int(row["new_id"]), name=name, description=None, type_dto=None, gear=[]):
+            self.store.set_status(target_id, "merged", f"Garmin refused the name “{name}”: rename it by hand.")
+            return
+        self.store.set_garmin_name(target_id, name)
+        log.info("Merged activity %s renamed to the Zwift name %r", row["new_id"], name)
 
     def ignore(self, target_id: int) -> None:
         self.store.set_status(target_id, "ignored", "Ignored by hand")

@@ -266,32 +266,57 @@ def test_zwift_name():
     assert zwift_name({"source_name": "Zwift: ", "source_id": 0, "source_file": "f"}) is None
 
 
-def _merged_with_old_name(tmp_path, garmin_name):
-    """A pair merged by 1.6.1: the merged activity 101 kept the watch name."""
+def _merged_by_1_6_1(tmp_path):
+    """A pair merged before 1.6.2: the merged activity 101 kept the watch name."""
     svc, g, store = make(tmp_path)
     svc.scan()
     svc.merge(1)
-    names = {101: garmin_name}
-    g.activities_between = lambda start, end: [{"activityId": k, "activityName": v} for k, v in names.items()]
+    store.set_garmin_name(1, None)  # what an older database has
     g.restored.clear()
-    return svc, g
+    return svc, g, store
 
 
-def test_rename_merged_gives_old_merges_the_zwift_name(tmp_path):
-    svc, g = _merged_with_old_name(tmp_path, "Treadmill")
-    lines = svc.rename_merged()
+def test_merge_remembers_the_name_it_gave(tmp_path):
+    svc, g, store = make(tmp_path)
+    svc.scan()
+    svc.merge(1)
+    row = store.get(1)
+    assert row["garmin_name"] == "Zwift - Watopia"
+    assert not svc.needs_zwift_name(row)
+
+
+def test_use_zwift_name_renames_an_old_merge(tmp_path):
+    svc, g, store = _merged_by_1_6_1(tmp_path)
+    assert svc.needs_zwift_name(store.get(1))  # "Treadmill" is not the Zwift name
+    svc.use_zwift_name(1)
     assert g.restored == [(101, {"name": "Zwift - Watopia", "description": None, "type_dto": None, "gear": []})]
-    assert lines[0] == "1 merged activity renamed."
+    assert store.get(1)["garmin_name"] == "Zwift - Watopia"
+    assert not svc.needs_zwift_name(store.get(1))
+    svc.use_zwift_name(1)  # a second click does nothing
+    assert len(g.restored) == 1
 
 
-def test_rename_merged_leaves_a_name_changed_by_hand(tmp_path):
-    svc, g = _merged_with_old_name(tmp_path, "Easy run with the dogs")
-    lines = svc.rename_merged()
-    assert g.restored == []
-    assert "kept" in lines[1]
+def test_use_zwift_name_refused_by_garmin_keeps_the_button(tmp_path):
+    svc, g, store = _merged_by_1_6_1(tmp_path)
+    g.restore = lambda aid, **kw: ["name/description/type"]
+    svc.use_zwift_name(1)
+    row = store.get(1)
+    assert "refused" in row["message"] and row["status"] == "merged"
+    assert svc.needs_zwift_name(row)
 
 
-def test_rename_merged_when_names_are_already_right(tmp_path):
-    svc, g = _merged_with_old_name(tmp_path, "Zwift - Watopia")
-    assert svc.rename_merged() == ["Every merged activity already has its Zwift name."]
-    assert g.restored == []
+def test_no_zwift_name_button_for_uploaded_files_or_unmerged_pairs(tmp_path):
+    svc, g, store = make(tmp_path)
+    svc.scan()
+    assert not svc.needs_zwift_name(store.get(1))  # not merged yet
+    row = {"status": "merged", "new_id": 5, "source_name": "File a.fit", "source_id": 0,
+           "source_file": "a.fit", "target_name": "Virtual Running", "garmin_name": None}
+    assert not svc.needs_zwift_name(row)
+
+
+def test_restore_forgets_the_merged_name(tmp_path):
+    svc, g, store = make(tmp_path)
+    svc.scan()
+    svc.merge(1)
+    svc.restore(1)
+    assert store.get(1)["garmin_name"] is None

@@ -49,7 +49,7 @@ def filter_pairs(rows: list[dict], key: str) -> list[dict]:
     return rows if statuses is None else [r for r in rows if r["status"] in statuses]
 
 _PAIR_ACTIONS = ("/scan", "/merge-all", "/check", "/sync-now", "/sync")
-_SETTINGS_ACTIONS = ("/login", "/logout", "/upload", "/rename-merged")
+_SETTINGS_ACTIONS = ("/login", "/logout", "/upload")
 SETTINGS = "/settings#zwift"  # the Zwift account and file upload are in Settings → Zwift
 
 
@@ -120,7 +120,6 @@ class ZwiftModule:
             "last_scan": None,
             "next_scan": None,
             "upload_results": [],
-            "rename_results": [],
             "zwift": {"running": False, "counts": None, "last": None, "error": None,
                       "since": None, "finished_at": None},
         }
@@ -280,7 +279,8 @@ class ZwiftModule:
 
         def pair_ctx() -> dict:
             return {"status_labels": STATUS_LABELS, "status_states": STATUS_STATES,
-                    "can_restore": m.service.can_restore, "auto_retry": m.cfg.auto_merge and m.cfg.auto_scan,
+                    "can_restore": m.service.can_restore, "needs_zwift_name": m.service.needs_zwift_name,
+                    "zwift_name": zwift_name, "auto_retry": m.cfg.auto_merge and m.cfg.auto_scan,
                     "max_attempts": retry.MAX_ATTEMPTS, "parse_time": retry.parse}
 
         def render_page(request: Request) -> HTMLResponse:
@@ -414,18 +414,6 @@ class ZwiftModule:
             m.state["upload_results"] = results
             return RedirectResponse(SETTINGS, status_code=303)
 
-        @router.post("/rename-merged")
-        def rename_merged() -> RedirectResponse:
-            """Settings → Zwift: give merged activities their Zwift name (merges before 1.6.2)."""
-            try:
-                m.state["rename_results"] = m.service.rename_merged()
-            except GarminAuthRequired:
-                m.state["rename_results"] = ["Garmin is not connected"]
-            except Exception as e:  # noqa: BLE001
-                log.exception("Renaming merged activities failed")
-                m.state["rename_results"] = [f"Error: {e}"]
-            return RedirectResponse(SETTINGS, status_code=303)
-
         @router.post("/login")
         def zwift_login(email: str = Form(...), password: str = Form(...)) -> RedirectResponse:
             try:
@@ -450,6 +438,8 @@ class ZwiftModule:
                 m._run_bg(target_id, m.service.merge)
             elif action == "ignore":
                 m.service.ignore(target_id)
+            elif action == "zwift-name":
+                m.service.use_zwift_name(target_id)  # one quick request: no background job
             elif action == "restore":
                 if not m.service.can_restore(target_id):
                     raise HTTPException(409, "Only a merged pair with its backups can be restored")

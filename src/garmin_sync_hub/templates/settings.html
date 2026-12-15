@@ -429,15 +429,6 @@
     </form>
     {% if zwift_upload_results %}<ul class="form-hint" style="margin: 8px 0 0 18px;">{% for r in zwift_upload_results %}<li>{{ r }}</li>{% endfor %}</ul>{% endif %}
 </div>
-<div class="card section" data-tab="zwift">
-    <span class="card-title">Zwift names</span>
-    <div class="form-hint" style="line-height: 1.7; margin: 8px 0 12px;">Activities merged before 1.6.2 kept the watch's name (e.g. “Virtual Running”).
-        This gives them the name of their Zwift activity. A name you changed yourself on Garmin is left alone.</div>
-    <form method="post" action="/zwift/rename-merged">
-        <button class="btn btn-secondary btn-sm">Rename merged activities</button>
-    </form>
-    {% if zwift_rename_results %}<ul class="form-hint" style="margin: 8px 0 0 18px;">{% for r in zwift_rename_results %}<li>{{ r }}</li>{% endfor %}</ul>{% endif %}
-</div>
 {% endif %}
 <div class="card section" data-tab="dogs">
     <span class="card-title">Auto-scan and auto-sync</span>

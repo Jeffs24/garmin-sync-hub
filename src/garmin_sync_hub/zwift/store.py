@@ -24,7 +24,8 @@ CREATE TABLE IF NOT EXISTS pairs (
     source_file  TEXT,                  -- uploaded Zwift FIT (source_id = 0)
     updated_at   TEXT NOT NULL,
     attempts     INTEGER NOT NULL DEFAULT 0,  -- failed merges in a row
-    retry_at     TEXT                   -- next automatic retry (auto-merge), UTC
+    retry_at     TEXT,                  -- next automatic retry (auto-merge), UTC
+    garmin_name  TEXT                   -- name given to the merged activity (1.6.2+)
 );
 CREATE TABLE IF NOT EXISTS zwift_seen (
     zwift_id     TEXT PRIMARY KEY,
@@ -53,6 +54,9 @@ class Store:
             if "attempts" not in columns:  # databases from before 0.4.0
                 self._db.execute("ALTER TABLE pairs ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0")
                 self._db.execute("ALTER TABLE pairs ADD COLUMN retry_at TEXT")
+                self._db.commit()
+            if "garmin_name" not in columns:  # databases from before 1.6.3
+                self._db.execute("ALTER TABLE pairs ADD COLUMN garmin_name TEXT")
                 self._db.commit()
 
     def upsert_detected(self, target_id: int, source_id: int, target_name: str, source_name: str,
@@ -102,6 +106,11 @@ class Store:
                      updated_at=? WHERE target_id=?""",
                 (status, message, new_id, position_ratio, status, status, _now(), target_id),
             )
+
+    def set_garmin_name(self, target_id: int, name: str | None) -> None:
+        with self._lock, self._db:
+            self._db.execute("UPDATE pairs SET garmin_name=?, updated_at=? WHERE target_id=?",
+                             (name, _now(), target_id))
 
     def mark_failed(self, target_id: int, message: str) -> None:
         """Record a failed merge and when auto-merge may try it again."""
