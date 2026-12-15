@@ -1198,6 +1198,7 @@ async def settings_page(request: Request):
 
     lift_autosync = _get_autosync_status()
     upload_results, zwift_module.state["upload_results"] = zwift_module.state.get("upload_results") or [], []
+    rename_results, zwift_module.state["rename_results"] = zwift_module.state.get("rename_results") or [], []
     return _render(
         "settings.html",
         config=config,
@@ -1207,6 +1208,7 @@ async def settings_page(request: Request):
         lift_autosync_line=liftosaur_autosync_line(lift_autosync),
         zwift_intervals=SCAN_INTERVALS, zwift_autosync_line=zwift_autosync_status(zwift_module),
         zwift_upload_results=upload_results,
+        zwift_rename_results=rename_results,
         dogs_intervals=DOG_INTERVALS, dogs_autosync_line=dogs_module.autosync_line(),
         backup_intervals=BACKUP_INTERVALS, backup_autosync_line=backup_autosync_line(backup_module),
         sync_line=templating.sync_line,

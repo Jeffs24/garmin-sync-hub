@@ -98,7 +98,9 @@ def test_merge_deletes_imports_and_restores(tmp_path):
     assert g.deleted == [1, 2]
     assert extract_track(ff.parse(g.imported[0]))
     aid, kw = g.restored[0]
-    assert aid == 101 and kw["name"] == "Treadmill" and kw["gear"] == ["shoe-uuid"]
+    # the merged activity takes the Zwift copy's name; description and gear come from the watch
+    assert aid == 101 and kw["name"] == "Zwift - Watopia" and kw["gear"] == ["shoe-uuid"]
+    assert kw["description"] == "notes"
     row = store.get(1)
     assert row["status"] == "merged" and row["new_id"] == 101
     # merged pair and the new activity are never paired again
@@ -225,3 +227,71 @@ def test_restore_that_cannot_import_deletes_nothing(tmp_path):
     row = store.get(1)
     assert row["status"] == "merged" and "Nothing was deleted" in row["message"]
     assert svc.can_restore(1)
+
+
+def test_merge_keeps_the_watch_name_when_zwift_names_are_off(tmp_path):
+    svc, g, store = make(tmp_path)
+    svc.cfg.use_zwift_name = False
+    svc.scan()
+    svc.merge(1)
+    assert g.restored[0][1]["name"] == "Treadmill"
+
+
+def test_merge_from_zwift_history_uses_the_zwift_name(tmp_path):
+    svc, g, store = make(tmp_path)
+    zwift_bytes = g.files.pop(2)
+    g.activities = lambda days: FakeGarmin.activities(g, days)[:1]
+    svc._pair_source("x.fit", zwift_bytes, label="Zwift: Zwift Run: Seafoam Scamper in Watopia")
+    assert svc.merge(1) == 101
+    assert g.restored[0][1]["name"] == "Zwift Run: Seafoam Scamper in Watopia"
+    # the watch name stays in metadata.json, so a restore brings it back
+    assert svc.restore(1) == 102
+    assert g.restored[1][1]["name"] == "Treadmill"
+
+
+def test_merge_of_an_uploaded_file_keeps_the_watch_name(tmp_path):
+    svc, g, store = make(tmp_path)
+    zwift_bytes = g.files.pop(2)
+    g.activities = lambda days: FakeGarmin.activities(g, days)[:1]
+    svc.add_source_file("zwift.fit", zwift_bytes)  # only a file name: no Zwift name known
+    svc.merge(1)
+    assert g.restored[0][1]["name"] == "Treadmill"
+
+
+def test_zwift_name():
+    from garmin_sync_hub.zwift.service import zwift_name
+    assert zwift_name({"source_name": "Zwift: Zwift Run: Avon Flyer", "source_id": 0, "source_file": "f"}) == "Zwift Run: Avon Flyer"
+    assert zwift_name({"source_name": "Zwift Run: Watopia", "source_id": 2, "source_file": None}) == "Zwift Run: Watopia"
+    assert zwift_name({"source_name": "File zwift.fit", "source_id": 0, "source_file": "f"}) is None
+    assert zwift_name({"source_name": "Zwift: ", "source_id": 0, "source_file": "f"}) is None
+
+
+def _merged_with_old_name(tmp_path, garmin_name):
+    """A pair merged by 1.6.1: the merged activity 101 kept the watch name."""
+    svc, g, store = make(tmp_path)
+    svc.scan()
+    svc.merge(1)
+    names = {101: garmin_name}
+    g.activities_between = lambda start, end: [{"activityId": k, "activityName": v} for k, v in names.items()]
+    g.restored.clear()
+    return svc, g
+
+
+def test_rename_merged_gives_old_merges_the_zwift_name(tmp_path):
+    svc, g = _merged_with_old_name(tmp_path, "Treadmill")
+    lines = svc.rename_merged()
+    assert g.restored == [(101, {"name": "Zwift - Watopia", "description": None, "type_dto": None, "gear": []})]
+    assert lines[0] == "1 merged activity renamed."
+
+
+def test_rename_merged_leaves_a_name_changed_by_hand(tmp_path):
+    svc, g = _merged_with_old_name(tmp_path, "Easy run with the dogs")
+    lines = svc.rename_merged()
+    assert g.restored == []
+    assert "kept" in lines[1]
+
+
+def test_rename_merged_when_names_are_already_right(tmp_path):
+    svc, g = _merged_with_old_name(tmp_path, "Zwift - Watopia")
+    assert svc.rename_merged() == ["Every merged activity already has its Zwift name."]
+    assert g.restored == []

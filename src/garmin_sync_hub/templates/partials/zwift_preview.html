@@ -5,7 +5,7 @@
 {% else %}
 <p class="hist-note" style="margin-top: 0;">
     {% if row.status == 'merged' %}This is the activity now on Garmin (#{{ row.new_id }}).
-    {% else %}Nothing has changed on Garmin yet. <b>Merge</b> imports this file, then deletes the watch activity #{{ row.target_id }}{% if row.source_id and delete_source %} and the Zwift copy #{{ row.source_id }}{% endif %}, and restores the name “{{ row.target_name }}”, description, type and gear.{% endif %}
+    {% else %}Nothing has changed on Garmin yet. <b>Merge</b> imports this file, then deletes the watch activity #{{ row.target_id }}{% if row.source_id and delete_source %} and the Zwift copy #{{ row.source_id }}{% endif %}, names it “{{ merged_name or row.target_name }}” and restores the description, type and gear.{% endif %}
 </p>
 <div id="zw-map-{{ row.target_id }}" class="zw-map"></div>
 <p class="hist-note">Zwift worlds are placed on real coordinates (Watopia is in the Solomon Islands), so the track is drawn over that real place, as Garmin will show it.</p>

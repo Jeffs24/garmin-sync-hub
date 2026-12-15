@@ -156,6 +156,7 @@
         {{ zw_check("zwift_auto_sync", "Fetch the Zwift files at each scan", "Needs the Zwift account to be connected.") }}
         {{ zw_check("delete_source", "Delete the Zwift copy after merging", "Removes the separate Zwift activity from Garmin once the merged one is uploaded.") }}
         {{ zw_check("copy_altitude", "Copy the Zwift altitude", "Also copy Zwift's virtual altitude into the watch activity.") }}
+        {{ zw_check("use_zwift_name", "Use the Zwift activity name", "The merged activity is named like on Zwift (e.g. “Zwift Run: Seafoam Scamper in Watopia”) instead of the watch's “Virtual Running”.") }}
         <details class="advanced-section">
             <summary>
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
@@ -427,6 +428,15 @@
         <button class="btn btn-secondary btn-sm">Upload</button>
     </form>
     {% if zwift_upload_results %}<ul class="form-hint" style="margin: 8px 0 0 18px;">{% for r in zwift_upload_results %}<li>{{ r }}</li>{% endfor %}</ul>{% endif %}
+</div>
+<div class="card section" data-tab="zwift">
+    <span class="card-title">Zwift names</span>
+    <div class="form-hint" style="line-height: 1.7; margin: 8px 0 12px;">Activities merged before 1.6.2 kept the watch's name (e.g. “Virtual Running”).
+        This gives them the name of their Zwift activity. A name you changed yourself on Garmin is left alone.</div>
+    <form method="post" action="/zwift/rename-merged">
+        <button class="btn btn-secondary btn-sm">Rename merged activities</button>
+    </form>
+    {% if zwift_rename_results %}<ul class="form-hint" style="margin: 8px 0 0 18px;">{% for r in zwift_rename_results %}<li>{{ r }}</li>{% endfor %}</ul>{% endif %}
 </div>
 {% endif %}
 <div class="card section" data-tab="dogs">

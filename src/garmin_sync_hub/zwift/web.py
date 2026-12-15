@@ -19,7 +19,7 @@ from ..auth import auth_enabled
 from ..garmin_session import GarminAuthRequired, shared_session
 from .config import EDITABLE, SCAN_INTERVALS, Config
 from .preview import summarize
-from .service import Service
+from .service import Service, zwift_name
 from .store import Store
 from .zwift_api import ZwiftClient
 
@@ -49,7 +49,7 @@ def filter_pairs(rows: list[dict], key: str) -> list[dict]:
     return rows if statuses is None else [r for r in rows if r["status"] in statuses]
 
 _PAIR_ACTIONS = ("/scan", "/merge-all", "/check", "/sync-now", "/sync")
-_SETTINGS_ACTIONS = ("/login", "/logout", "/upload")
+_SETTINGS_ACTIONS = ("/login", "/logout", "/upload", "/rename-merged")
 SETTINGS = "/settings#zwift"  # the Zwift account and file upload are in Settings → Zwift
 
 
@@ -120,6 +120,7 @@ class ZwiftModule:
             "last_scan": None,
             "next_scan": None,
             "upload_results": [],
+            "rename_results": [],
             "zwift": {"running": False, "counts": None, "last": None, "error": None,
                       "since": None, "finished_at": None},
         }
@@ -413,6 +414,18 @@ class ZwiftModule:
             m.state["upload_results"] = results
             return RedirectResponse(SETTINGS, status_code=303)
 
+        @router.post("/rename-merged")
+        def rename_merged() -> RedirectResponse:
+            """Settings → Zwift: give merged activities their Zwift name (merges before 1.6.2)."""
+            try:
+                m.state["rename_results"] = m.service.rename_merged()
+            except GarminAuthRequired:
+                m.state["rename_results"] = ["Garmin is not connected"]
+            except Exception as e:  # noqa: BLE001
+                log.exception("Renaming merged activities failed")
+                m.state["rename_results"] = [f"Error: {e}"]
+            return RedirectResponse(SETTINGS, status_code=303)
+
         @router.post("/login")
         def zwift_login(email: str = Form(...), password: str = Form(...)) -> RedirectResponse:
             try:
@@ -467,14 +480,15 @@ class ZwiftModule:
                 raise HTTPException(404)
             if not request.headers.get("HX-Request"):
                 return RedirectResponse(f"/zwift#pair-{target_id}", status_code=303)
+            merged_name = zwift_name(row) if m.cfg.use_zwift_name else None
             path = m.cfg.backup_dir / str(target_id) / f"{target_id}_merged.fit"
             if not path.exists():
                 return _render("partials/zwift_preview.html", request, row=row, has_file=False, pv=summarize_empty(),
-                               charts=[], delete_source=m.cfg.delete_source)
+                               charts=[], delete_source=m.cfg.delete_source, merged_name=merged_name)
             pv = summarize(path.read_bytes())
             charts = [svg_chart(n, pts, invert=n.startswith("Pace")) for n, pts in pv.series.items()]
             return _render("partials/zwift_preview.html", request, row=row, has_file=True, pv=pv, charts=charts,
-                           delete_source=m.cfg.delete_source)
+                           delete_source=m.cfg.delete_source, merged_name=merged_name)
 
         return router
 

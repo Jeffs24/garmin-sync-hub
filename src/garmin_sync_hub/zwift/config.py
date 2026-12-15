@@ -26,6 +26,7 @@ EDITABLE: dict[str, type] = {
     "auto_merge": bool,
     "delete_source": bool,
     "copy_altitude": bool,
+    "use_zwift_name": bool,
     "min_overlap": float,
     "min_position_ratio": float,
     "time_tolerance_s": int,
@@ -55,6 +56,8 @@ class Config:
     auto_merge: bool = False
     delete_source: bool = True
     copy_altitude: bool = False
+    # Name the merged activity like the Zwift one instead of the watch's "Virtual Running".
+    use_zwift_name: bool = True
     min_overlap: float = 0.5
     min_position_ratio: float = 0.5
     time_tolerance_s: int = 2

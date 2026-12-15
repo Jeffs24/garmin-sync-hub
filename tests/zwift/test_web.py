@@ -146,6 +146,18 @@ def test_settings_has_one_tab_per_source(client, monkeypatch):
     for prefix in ("set-lift-autosync", "set-zw-autosync", "set-dogs-autosync", "set-bk-autosync"):
         assert f'id="{prefix}-toggle"' in r.text
     assert 'action="/zwift/upload"' in r.text and 'href="/settings/liftosaur/mappings"' in r.text
+    assert 'name="use_zwift_name"' in r.text and 'action="/zwift/rename-merged"' in r.text
+
+
+def test_rename_merged_shows_its_result_in_settings(client, monkeypatch):
+    c, m = client
+    monkeypatch.setattr(server, "load_config", lambda: {"liftosaur_api_key": "", "user_profile": {}, "timing": {}})
+    monkeypatch.setattr(m.service, "rename_merged", lambda: ["1 merged activity renamed.", "“Virtual Running” → “Zwift Run: X”"])
+    r = c.post("/zwift/rename-merged", follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/settings#zwift"
+    page = c.get("/settings").text
+    assert "1 merged activity renamed." in page and "Zwift Run: X" in page
+    assert "1 merged activity renamed." not in c.get("/settings").text  # shown once
 
 
 def test_settings_never_calls_the_liftosaur_api(client, monkeypatch):

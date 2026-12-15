@@ -18,6 +18,25 @@ from .store import Store
 
 log = logging.getLogger(__name__)
 
+# Label prefixes of pairs made from the Zwift history and from uploaded files (see _pair_source).
+ZWIFT_LABEL = "Zwift: "
+FILE_LABEL = "File "
+
+
+def zwift_name(row: dict) -> str | None:
+    """The Zwift activity's name for a pair, or None when it is not known.
+
+    A pair found by the scan has the Zwift copy on Garmin as source, which Zwift
+    uploads under its own name; a pair from the Zwift history is labelled
+    "Zwift: <name>"; an uploaded file only has its file name.
+    """
+    name = (row.get("source_name") or "").strip()
+    if name.startswith(ZWIFT_LABEL):
+        return name[len(ZWIFT_LABEL):].strip() or None
+    if row.get("source_id") and not row.get("source_file") and not name.startswith(FILE_LABEL):
+        return name or None
+    return None
+
 
 @dataclass
 class Prepared:
@@ -56,7 +75,7 @@ class Service:
 
         Returns a short message for the UI.
         """
-        return self._pair_source(filename, data, label=f"File {filename}")[1]
+        return self._pair_source(filename, data, label=f"{FILE_LABEL}{filename}")[1]
 
     def _pair_source(self, filename: str, data: bytes, *, label: str,
                      garmin_activities: list[dict] | None = None,
@@ -175,7 +194,7 @@ class Service:
                 counts["downloaded"] += 1
                 target_id, msg = self._pair_source(
                     f"{act.name or 'Zwift'} ({act.start:%Y-%m-%d})", data,
-                    label=f"Zwift: {act.name}", garmin_activities=garmin_acts, keep_existing=True)
+                    label=f"{ZWIFT_LABEL}{act.name}", garmin_activities=garmin_acts, keep_existing=True)
             except Exception as e:  # noqa: BLE001 - keep going, retried next sync
                 log.warning("Zwift activity %s failed: %s", act.id, e)
                 counts["errors"] += 1
@@ -383,7 +402,11 @@ class Service:
                     log.warning("Could not delete %s: %s", aid, e)
                     leftovers.append(str(aid))
 
-            failed = self.garmin.restore(new_id, **meta)
+            # metadata.json keeps the watch activity's own name, for a later restore;
+            # the merged activity takes the Zwift name, as the separate Zwift copy had
+            # (the watch only says "Virtual Running").
+            name = zwift_name(row) if self.cfg.use_zwift_name else None
+            failed = self.garmin.restore(new_id, **{**meta, "name": name or meta.get("name")})
             msg = f"Merged ({prep.ratio:.0%} of points with a position)."
             if failed:
                 msg += " Redo by hand: " + ", ".join(failed) + "."
@@ -498,6 +521,44 @@ class Service:
                 if self.merge(row["target_id"]):
                     done += 1
         return done
+
+    def rename_merged(self) -> list[str]:
+        """Give merged activities the Zwift name they missed (merges before 1.6.2).
+
+        Only an activity still named like the watch activity was (e.g. "Virtual
+        Running") is renamed: a name changed by hand on Garmin is left alone.
+        Returns one line per activity renamed or skipped, for the UI.
+        """
+        rows = [r for r in self.store.all() if r["status"] == "merged" and r["new_id"] and zwift_name(r)]
+        if not rows:
+            return ["No merged activity with a known Zwift name."]
+        starts = [datetime.fromisoformat(r["start_utc"]) for r in rows]
+        current = {a.get("activityId"): a.get("activityName")
+                   for a in self.garmin.activities_between(min(starts).date() - timedelta(days=1),
+                                                           max(starts).date() + timedelta(days=1))}
+        results, renamed = [], 0
+        for r in rows:
+            new_id, name = int(r["new_id"]), zwift_name(r)
+            now = current.get(new_id)
+            if now is None:
+                results.append(f"Activity {new_id} ({name}): not found on Garmin")
+                continue
+            if now == name:
+                continue
+            meta_path = self.cfg.backup_dir / str(r["target_id"]) / "metadata.json"
+            watch_name = json.loads(meta_path.read_text()).get("name") if meta_path.exists() else r["target_name"]
+            if now not in (watch_name, r["target_name"]):
+                results.append(f"“{now}” kept: renamed on Garmin (Zwift name “{name}”)")
+                continue
+            if self.garmin.restore(new_id, name=name, description=None, type_dto=None, gear=[]):
+                results.append(f"“{now}” → “{name}”: Garmin refused the new name")
+                continue
+            renamed += 1
+            results.append(f"“{now}” → “{name}” ({r['start_utc'][:10]})")
+            log.info("Renamed merged activity %s to the Zwift name %r", new_id, name)
+        results.insert(0, f"{renamed} merged activit{'y' if renamed == 1 else 'ies'} renamed."
+                       if renamed or results else "Every merged activity already has its Zwift name.")
+        return results
 
     def ignore(self, target_id: int) -> None:
         self.store.set_status(target_id, "ignored", "Ignored by hand")
